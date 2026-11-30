@@ -422,10 +422,14 @@ export class ApiClient {
 
 /** Elapsed work seconds from a timer payload (respects break_seconds and paused_at). */
 export function elapsedSecondsFromTimer(timer, now = Date.now()) {
-  if (!timer?.start_time) return 0;
-  const start = Date.parse(timer.start_time);
+  // Prefer the unambiguous UTC mirror (start_time_utc, ISO with Z) when the
+  // server provides it — naive start_time values would be parsed in the
+  // device timezone and skew elapsed by the timezone difference.
+  if (!timer?.start_time && !timer?.start_time_utc) return 0;
+  const start = Date.parse(timer.start_time_utc ?? timer.start_time);
   if (Number.isNaN(start)) return 0;
-  const endRef = timer.paused_at ? Date.parse(timer.paused_at) : now;
+  const pausedRaw = timer.paused_at_utc ?? timer.paused_at;
+  const endRef = pausedRaw ? Date.parse(pausedRaw) : now;
   if (Number.isNaN(endRef)) return 0;
   const breakSec = Number(timer.break_seconds) || 0;
   return Math.max(0, Math.floor((endRef - start) / 1000) - breakSec);

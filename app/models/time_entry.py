@@ -423,6 +423,11 @@ class TimeEntry(db.Model):
             "duration_seconds": self.duration_seconds,
             "break_seconds": self.break_seconds,
             "paused_at": self.paused_at.isoformat() if self.paused_at else None,
+            # Unambiguous UTC mirrors (ISO-8601 with Z) so cross-timezone clients
+            # can compute elapsed times without knowing the app timezone.
+            "start_time_utc": local_to_utc(self.start_time).isoformat() if self.start_time else None,
+            "end_time_utc": local_to_utc(self.end_time).isoformat() if self.end_time else None,
+            "paused_at_utc": local_to_utc(self.paused_at).isoformat() if self.paused_at else None,
             "duration_hours": self.duration_hours,
             "duration_formatted": self.duration_formatted,
             "notes": self.notes,

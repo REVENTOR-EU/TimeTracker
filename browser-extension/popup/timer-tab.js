@@ -181,7 +181,7 @@ export function initTimerTab(ctx) {
     if (!timer) return;
     els.clock.textContent = formatClock(elapsedSecondsFromTimer(timer));
 
-    const meta = [`Started ${formatTimeOf(timer.start_time)}`];
+    const meta = [`Started ${formatTimeOf(timer.start_time_utc ?? timer.start_time)}`];
     const breakSeconds = Number(timer.break_seconds) || 0;
     if (breakSeconds > 0) {
       meta.push(

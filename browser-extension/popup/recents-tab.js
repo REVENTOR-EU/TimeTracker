@@ -59,8 +59,8 @@ export function initRecentsTab(ctx) {
     const name = document.createElement('strong');
     name.textContent = decodeEntities(entry.project || entry.client || `Project #${entry.project_id ?? ''}`);
     const range = entry.is_active
-      ? `${formatTimeOf(entry.start_time)}–now`
-      : `${formatTimeOf(entry.start_time)}–${formatTimeOf(entry.end_time)}`;
+      ? `${formatTimeOf(entry.start_time_utc ?? entry.start_time)}–now`
+      : `${formatTimeOf(entry.start_time_utc ?? entry.start_time)}–${formatTimeOf(entry.end_time_utc ?? entry.end_time)}`;
     const sub = decodeEntities([entry.task, range].filter(Boolean).join(' · '));
     const subEl = document.createElement('span');
     subEl.textContent = sub;
