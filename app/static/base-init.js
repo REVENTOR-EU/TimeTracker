@@ -130,3 +130,36 @@
     return wall - off;
   };
 })();
+
+// Keep CSRF tokens fresh on long-open pages: Flask-WTF tokens expire after
+// WTF_CSRF_TIME_LIMIT (1h in prod), so a dashboard tab open longer than that
+// would fail every POST with "session expired". Refresh the token every 30
+// minutes and whenever the tab becomes visible again, updating the meta tag
+// and every rendered form field.
+(function () {
+  'use strict';
+  if (!document.body || !document.body.dataset.authenticated) return;
+
+  function applyToken(token) {
+    if (!token) return;
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    if (meta) meta.setAttribute('content', token);
+    document.querySelectorAll('input[name="csrf_token"]').forEach(function (i) {
+      i.value = token;
+    });
+  }
+
+  function refreshCsrf() {
+    fetch('/auth/csrf-token', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d && d.csrf_token) applyToken(d.csrf_token); })
+      .catch(function () {});
+  }
+
+  setInterval(refreshCsrf, 30 * 60 * 1000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) refreshCsrf();
+  });
+  // catch pages that sat idle overnight before this code deployed
+  setTimeout(refreshCsrf, 1500);
+})();
