@@ -51,7 +51,13 @@ document.addEventListener('DOMContentLoaded', function() {
             syncClientFromProject();
 
             // Clear current tasks
-            taskSelect.innerHTML = '<option value="">{{ _("No Task") }}</option>';
+            taskSelect.replaceChildren();
+            {
+                const o = document.createElement('option');
+                o.value = '';
+                o.textContent = {{ _("No Task")|tojson }};
+                taskSelect.appendChild(o);
+            }
             taskSelect.disabled = !projectId;
 
             if (projectId) {
@@ -89,7 +95,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (cid && projectClientId && projectClientId !== cid) {
                     projectSelect.value = '';
                     if (taskSelect) {
-                        taskSelect.innerHTML = '<option value="">{{ _("No Task") }}</option>';
+                        taskSelect.replaceChildren();
+                        const o = document.createElement('option');
+                        o.value = '';
+                        o.textContent = {{ _("No Task")|tojson }};
+                        taskSelect.appendChild(o);
                         taskSelect.disabled = true;
                         if (window.ttEnhanceSearchableSelects) window.ttEnhanceSearchableSelects();
                     }
@@ -116,11 +126,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const clientVal = clientSelect ? clientSelect.value : '';
             if (!projectVal && !clientVal) {
                 e.preventDefault();
-                if (window.showAlert) {
-                    window.showAlert('{{ _("Select either a project or a client") }}', { title: '{{ _("Error") }}' });
-                } else {
-                    alert('{{ _("Select either a project or a client") }}');
-                }
+                ttAlert('{{ _("Select either a project or a client") }}', { title: '{{ _("Error") }}', variant: 'danger' });
                 return false;
             }
 
@@ -164,29 +170,18 @@ document.addEventListener('DOMContentLoaded', function() {
             if (changes.length > 0) {
                 e.preventDefault();
 
-                function escapeHtml(value) {
-                    const div = document.createElement('div');
-                    div.textContent = value == null ? '' : String(value);
-                    return div.innerHTML;
-                }
-
-                let summaryHtml = changes.map(ch => `
-                    <div class="mb-2 pb-2 border-b border-border-light dark:border-border-dark">
-                        <div class="text-sm text-text-muted-light dark:text-text-muted-dark mb-1">${escapeHtml(ch.label)}</div>
-                        <div class="flex items-center gap-2">
-                            <span class="text-red-600 dark:text-red-400">${escapeHtml(ch.from)}</span>
-                            <i class="fas fa-arrow-right text-text-muted-light dark:text-text-muted-dark"></i>
-                            <span class="text-green-600 dark:text-green-400">${escapeHtml(ch.to)}</span>
-                        </div>
-                    </div>
-                `).join('');
+                const summaryLines = changes.map(function (ch) {
+                    return ch.label + ': ' + ch.from + ' → ' + ch.to;
+                });
+                summaryLines.push('');
+                summaryLines.push({{ _("These updates will modify this time entry permanently.")|tojson }});
 
                 window.showConfirm(
-                    summaryHtml + '<div class="mt-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded"><i class="fas fa-info-circle text-amber-600 dark:text-amber-400 me-2"></i>' + {{ _("These updates will modify this time entry permanently.")|tojson }} + '</div>',
+                    summaryLines.join('\n'),
                     {
                         title: {{ _("Confirm Changes")|tojson }},
                         confirmText: {{ _("Confirm & Save")|tojson }},
-                        html: true
+                        variant: 'warning'
                     }
                 ).then(confirmed => {
                     if (confirmed) {
@@ -1009,7 +1004,7 @@ document.addEventListener('DOMContentLoaded', function() {
             });
 
             if (validFiles.length === 0) {
-                alert('{{ _("No valid image files selected. Please select PNG, JPG, GIF, or WebP images.") }}');
+                ttAlert('{{ _("No valid image files selected. Please select PNG, JPG, GIF, or WebP images.") }}', { variant: 'warning' });
                 fileInput.value = '';
                 return;
             }
@@ -1080,12 +1075,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (data.warnings && data.warnings.length > 0) {
                         console.warn('Some images failed to upload:', data.warnings);
                         const warningMsg = `{{ _("Warning") }}: ${data.warnings.length} {{ _("image(s) failed to upload") }}`;
-                        if (window.showToast || window.showNotification) {
-                            const showToast = window.showToast || window.showNotification;
-                            showToast(warningMsg, 'warning');
-                        } else {
-                            alert(warningMsg);
-                        }
+                        showToast(warningMsg, 'warning');
                     }
                 } else {
                     const errorMsg = data.error || '{{ _("Failed to upload images. Please try again.") }}';
@@ -1093,14 +1083,14 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (loadingIndicator && typeof loadingIndicator.remove === 'function') {
                         loadingIndicator.remove();
                     }
-                    alert(errorMsg);
+                    ttAlert(errorMsg, { variant: 'danger' });
                 }
             } catch (error) {
                 console.error('Multiple image upload error', error);
                 if (loadingIndicator && typeof loadingIndicator.remove === 'function') {
                     loadingIndicator.remove();
                 }
-                alert('{{ _("Failed to upload images. Please check your connection and try again.") }}');
+                ttAlert('{{ _("Failed to upload images. Please check your connection and try again.") }}', { variant: 'danger' });
             }
 
             // Reset file input
