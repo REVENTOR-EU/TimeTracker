@@ -15,6 +15,7 @@ from sqlalchemy import func
 
 from app import db
 from app.models import Project, ProjectCost, TimeEntry, User
+from app.utils.timezone import now_in_app_timezone
 
 
 def calculate_burn_rate(project_id: int, days: int = 30) -> Optional[Dict]:
@@ -38,7 +39,10 @@ def calculate_burn_rate(project_id: int, days: int = 30) -> Optional[Dict]:
         return None
 
     end_date = datetime.now().date()
-    start_date = end_date - timedelta(days=days)
+    # Inclusive on both ends, so this spans exactly `days` calendar days
+    # (today and the `days - 1` days before it) -- matching the `days`
+    # divisor used for the burn rate below.
+    start_date = end_date - timedelta(days=max(days - 1, 0))
 
     # Calculate time-based costs
     time_entries = TimeEntry.query.filter(
@@ -58,8 +62,11 @@ def calculate_burn_rate(project_id: int, days: int = 30) -> Optional[Dict]:
         hours = Decimal(str(entry.duration_seconds / 3600))
         time_cost += hours * hourly_rate
 
-    # Calculate direct costs
-    direct_costs = ProjectCost.get_total_costs(project_id, start_date=start_date, end_date=end_date, billable_only=True)
+    # Calculate direct costs, in the budget's currency only (as in project.budget_consumed_amount)
+    costs_by_currency = ProjectCost.get_billable_totals_by_currency(
+        project_id, start_date=start_date, end_date=end_date
+    )
+    direct_costs = float(costs_by_currency.get(project.budget_currency(), 0))
 
     total_cost = float(time_cost) + direct_costs
 
@@ -239,6 +246,10 @@ def analyze_cost_trends(project_id: int, days: int = 90, granularity: str = "wee
     """
     Analyze cost trends over time for a project.
 
+    The direction and the percentage compare whole periods only. The period still
+    running and one cut off by the start of the window are listed, but steady spending
+    would look like a fall or a rise if they were compared with whole ones.
+
     Args:
         project_id: ID of the project
         days: Number of days to analyze (default: 90)
@@ -247,15 +258,18 @@ def analyze_cost_trends(project_id: int, days: int = 90, granularity: str = "wee
     Returns:
         Dictionary with trend data:
         - periods: List of time periods with costs
-        - trend_direction: 'increasing', 'decreasing', 'stable'
+        - trend_direction: 'increasing', 'decreasing', 'stable', or 'insufficient_data'
+          with fewer than two whole periods
         - average_cost_per_period: Average cost per period
-        - trend_percentage: Percentage change from first to last period
+        - trend_percentage: Percentage change from the first to the last whole period with
+          costs, or None if there are fewer than two or the first one adds up to 0
     """
     project = Project.query.get(project_id)
     if not project:
         return None
 
-    end_date = datetime.now().date()
+    # Entries are stored in the application's time zone, so its date decides which period is over
+    end_date = now_in_app_timezone().date()
     start_date = end_date - timedelta(days=days)
 
     # Get all time entries
@@ -274,6 +288,9 @@ def analyze_cost_trends(project_id: int, days: int = 90, granularity: str = "wee
         ProjectCost.cost_date >= start_date,
         ProjectCost.cost_date <= end_date,
     ).all()
+
+    budget_currency = project.budget_currency()
+    project_costs = [c for c in project_costs if (c.currency_code or "").strip().upper() == budget_currency]
 
     hourly_rate = float(project.hourly_rate or 0)
 
@@ -297,18 +314,23 @@ def analyze_cost_trends(project_id: int, days: int = 90, granularity: str = "wee
 
     periods = [{"period": period, "cost": round(cost, 2)} for period, cost in sorted_periods]
 
+    # Leave out the running period and the one that began before the window
+    partial_periods = {
+        _get_period_key(start_date - timedelta(days=1), granularity),
+        _get_period_key(end_date, granularity),
+    }
+    costs_list = [p["cost"] for p in periods if p["period"] not in partial_periods]
+
     # Calculate trend metrics
-    if len(periods) >= 2:
-        first_cost = periods[0]["cost"]
-        last_cost = periods[-1]["cost"]
+    trend_percentage = None
+    if len(costs_list) >= 2:
+        first_cost = costs_list[0]
+        last_cost = costs_list[-1]
 
         if first_cost > 0:
-            trend_percentage = ((last_cost - first_cost) / first_cost) * 100
-        else:
-            trend_percentage = 0
+            trend_percentage = round(((last_cost - first_cost) / first_cost) * 100, 1)
 
         # Determine trend direction
-        costs_list = [p["cost"] for p in periods]
         avg_first_half = statistics.mean(costs_list[: len(costs_list) // 2]) if len(costs_list) >= 2 else 0
         avg_second_half = statistics.mean(costs_list[len(costs_list) // 2 :]) if len(costs_list) >= 2 else 0
 
@@ -319,7 +341,6 @@ def analyze_cost_trends(project_id: int, days: int = 90, granularity: str = "wee
         else:
             trend_direction = "stable"
     else:
-        trend_percentage = 0
         trend_direction = "insufficient_data"
 
     average_cost = statistics.mean([p["cost"] for p in periods]) if periods else 0
@@ -328,7 +349,7 @@ def analyze_cost_trends(project_id: int, days: int = 90, granularity: str = "wee
         "periods": periods,
         "trend_direction": trend_direction,
         "average_cost_per_period": round(average_cost, 2),
-        "trend_percentage": round(trend_percentage, 1),
+        "trend_percentage": trend_percentage,
         "granularity": granularity,
         "period_count": len(periods),
         "start_date": start_date.isoformat(),
@@ -351,6 +372,7 @@ def get_budget_status(project_id: int) -> Optional[Dict]:
         - consumed_percentage: Percentage consumed
         - status: 'healthy', 'warning', 'critical', 'over_budget'
         - threshold_percent: Budget threshold setting
+        - costs_not_counted: Billable costs in other currencies, by currency code
     """
     project = Project.query.get(project_id)
     if not project or not project.budget_amount:
@@ -380,6 +402,7 @@ def get_budget_status(project_id: int) -> Optional[Dict]:
         "consumed_percentage": round(consumed_percentage, 1),
         "status": status,
         "threshold_percent": threshold_percent,
+        "costs_not_counted": project.budget_costs_not_counted,
         "project_name": project.name,
         "project_id": project_id,
     }
@@ -477,7 +500,12 @@ def check_budget_alerts(project_id: int) -> List[Dict]:
         return []
 
     alerts = []
-    consumed_percentage = budget_status["consumed_percentage"]
+    # Compare against the raw, unrounded percentage: budget_status["consumed_percentage"]
+    # is rounded to 1 decimal for display, so e.g. 99.96% would round to 100.0 and be
+    # misclassified as "limit reached"/over budget while still genuinely under budget.
+    budget_amount = budget_status["budget_amount"]
+    consumed_percentage = (float(project.budget_consumed_amount) / budget_amount * 100) if budget_amount > 0 else 0
+    display_percentage = budget_status["consumed_percentage"]
     threshold_percent = budget_status["threshold_percent"]
 
     # Check for 80% threshold (or custom threshold)
@@ -494,7 +522,7 @@ def check_budget_alerts(project_id: int) -> List[Dict]:
                 {
                     "type": "warning_80",
                     "project_id": project_id,
-                    "budget_consumed_percent": consumed_percentage,
+                    "budget_consumed_percent": display_percentage,
                     "budget_amount": budget_status["budget_amount"],
                     "consumed_amount": budget_status["consumed_amount"],
                 }
@@ -513,7 +541,7 @@ def check_budget_alerts(project_id: int) -> List[Dict]:
                 {
                     "type": "warning_100",
                     "project_id": project_id,
-                    "budget_consumed_percent": consumed_percentage,
+                    "budget_consumed_percent": display_percentage,
                     "budget_amount": budget_status["budget_amount"],
                     "consumed_amount": budget_status["consumed_amount"],
                 }
@@ -532,7 +560,7 @@ def check_budget_alerts(project_id: int) -> List[Dict]:
                 {
                     "type": "over_budget",
                     "project_id": project_id,
-                    "budget_consumed_percent": consumed_percentage,
+                    "budget_consumed_percent": display_percentage,
                     "budget_amount": budget_status["budget_amount"],
                     "consumed_amount": budget_status["consumed_amount"],
                 }

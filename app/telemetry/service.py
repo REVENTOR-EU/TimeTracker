@@ -1,7 +1,8 @@
 """
 Consent-aware install census client (Home Assistant–style).
 
-- Opt-in only: nothing is sent unless the admin enabled anonymous usage statistics.
+- Preference-gated: nothing is sent unless sharing is enabled (new installs
+  default on; Admin/setup can disable anytime).
 - Fixed JSON schema posted to the first-party census receiver (no Grafana/OTLP).
 - Detailed product event streaming is a no-op (local consent helpers retained).
 """
@@ -18,6 +19,8 @@ from typing import Any, Dict, List, Optional
 from urllib import error as urlerror
 from urllib import request
 from urllib.parse import urlparse
+
+from flask import current_app, has_app_context
 
 logger = logging.getLogger(__name__)
 
@@ -74,14 +77,14 @@ _AUTH_MODE_MAP = {
 
 
 def is_detailed_analytics_enabled() -> bool:
-    """Historical name: same opt-in gate as install census sharing."""
+    """Historical name: same preference gate as install census sharing."""
     from app.utils.telemetry import is_telemetry_enabled
 
     return is_telemetry_enabled()
 
 
 def is_census_enabled() -> bool:
-    """True when the admin opted in to share anonymous usage statistics."""
+    """True when anonymous usage statistics sharing is enabled."""
     from app.utils.telemetry import is_telemetry_enabled
 
     return is_telemetry_enabled()
@@ -97,7 +100,11 @@ def _census_debug_logging_enabled() -> bool:
 
 
 def _normalize_locale() -> str:
-    raw = (os.getenv("LANG") or os.getenv("LC_ALL") or "unknown").strip()
+    """The app's language. The container's LANG is always C.UTF-8 and says nothing."""
+    raw = ""
+    if has_app_context():
+        raw = str(current_app.config.get("BABEL_DEFAULT_LOCALE") or "").strip()
+    raw = raw or (os.getenv("LANG") or os.getenv("LC_ALL") or "unknown").strip()
     if not raw or raw == "unknown":
         return "unknown"
     # Strip encoding suffix (en_US.UTF-8 -> en_US) and keep up to 16 chars

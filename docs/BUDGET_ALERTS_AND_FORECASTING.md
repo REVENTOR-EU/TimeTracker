@@ -19,7 +19,7 @@ The Budget Alerts & Forecasting feature provides comprehensive budget monitoring
 The system continuously monitors budget consumption for all active projects with defined budgets. Budget consumption is calculated based on:
 
 - **Billable Time Entries**: Hours worked multiplied by the project's hourly rate
-- **Project Costs**: Direct expenses (materials, travel, equipment, etc.)
+- **Project Costs**: Direct expenses marked as billable (materials, travel, equipment, etc.), in the default currency from Settings. Costs in another currency are not converted or added; the project budget page lists them separately and `/api/budget/status/<project_id>` returns them as `costs_not_counted`
 
 ### 2. Budget Alerts
 
@@ -101,7 +101,16 @@ Analyzes spending patterns over time with three granularities:
 - **Increasing**: Costs are trending upward
 - **Decreasing**: Costs are trending downward
 - **Stable**: Costs are relatively consistent
-- **Insufficient Data**: Not enough data for trend analysis
+- **Insufficient Data**: Fewer than two whole periods with costs
+
+#### How the Change Is Calculated
+
+The trend and the percentage change compare whole days, weeks (Monday to Sunday) or months only. The change is from the first to the last whole period with costs.
+
+- The running period, and a first period that began before the analysis window, are shown in the chart and count in the average, but not in the trend or the change
+- "Today" is the date in the time zone from Settings
+- Periods without any costs, such as weekends in the daily view or a holiday week, are left out and not counted as 0. If spending has stopped, the change therefore still ends at the last whole period with costs
+- With fewer than two whole periods, or if the first one adds up to 0, there is no percentage: the page shows "N/A" and the API returns `null`
 
 ### 7. Budget Status Dashboard
 
@@ -299,6 +308,8 @@ Get cost trend analysis
 }
 ```
 
+`trend_direction` and `trend_percentage` compare whole periods only; `trend_percentage` is `null` when there is nothing to compare. See [How the Change Is Calculated](#how-the-change-is-calculated).
+
 ### GET `/api/budget/status/<project_id>`
 Get comprehensive budget status
 
@@ -311,6 +322,7 @@ Get comprehensive budget status
   "consumed_percentage": 82.5,
   "status": "critical",
   "threshold_percent": 80,
+  "costs_not_counted": {},
   "project_name": "Project Alpha",
   "project_id": 123
 }

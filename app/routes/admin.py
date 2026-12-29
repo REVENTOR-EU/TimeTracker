@@ -1171,6 +1171,14 @@ def create_user():
             all_roles = filter_assignable_roles(current_user, Role.query.order_by(Role.name).all())
             return render_template("admin/user_form.html", user=None, all_roles=all_roles)
 
+        from app.utils.deleted_usernames import is_configured_admin_username
+
+        # Reserved ADMIN_USERNAMES may only be used when creating a true admin account
+        if is_configured_admin_username(username) and role_name not in ("admin", "super_admin"):
+            flash(_("That username is reserved for administrator accounts."), "error")
+            all_roles = filter_assignable_roles(current_user, Role.query.order_by(Role.name).all())
+            return render_template("admin/user_form.html", user=None, all_roles=all_roles)
+
         allowed, role_err = user_can_assign_role(current_user, role_name)
         if not allowed:
             flash(_(role_err), "error")
@@ -1253,6 +1261,19 @@ def edit_user(user_id):
 
         if not username:
             flash(_("Username is required"), "error")
+            return render_template(
+                "admin/user_form.html",
+                user=user,
+                clients=clients,
+                all_roles=all_roles,
+                assigned_client_ids=assigned_client_ids,
+            )
+
+        from app.utils.deleted_usernames import claims_admin_username
+
+        # Prevent privilege escalation by renaming into ADMIN_USERNAMES
+        if claims_admin_username(username, current_username=user.username):
+            flash(_("That username is reserved for administrator accounts."), "error")
             return render_template(
                 "admin/user_form.html",
                 user=user,
@@ -1564,7 +1585,7 @@ def toggle_telemetry():
 
             send_census_on_opt_in()
         except Exception as e:
-            safe_log(current_app.logger, "debug", "Census opt-in send failed: %s", e)
+            safe_log(current_app.logger, "debug", "Census enable send failed: %s", e)
 
     app_module.log_event("admin.telemetry_toggled", user_id=current_user.id, new_state=new_state)
     app_module.track_event(current_user.id, "admin.telemetry_toggled", {"enabled": new_state})
@@ -1582,7 +1603,8 @@ def toggle_telemetry():
 @admin_or_permission_required("manage_telemetry")
 def census_consent():
     """
-    One-time re-consent for legacy installs after the switch to opt-in census.
+    One-time re-consent when census_consent_version is behind the current policy
+    (e.g. after the switch to opt-out default).
 
     Expects form field ``decision`` = ``yes`` or ``no``.
     """
@@ -1619,7 +1641,7 @@ def census_consent():
 
             send_census_on_opt_in()
         except Exception as e:
-            safe_log(current_app.logger, "debug", "Census opt-in send failed: %s", e)
+            safe_log(current_app.logger, "debug", "Census enable send failed: %s", e)
         flash(_("Anonymous usage statistics enabled. Thank you for helping improve TimeTracker!"), "success")
     else:
         flash(
@@ -1796,6 +1818,10 @@ def settings():
     import os  # Ensure os is available in function scope
 
     settings_obj = Settings.get_settings()
+    # Reload persisted settings so the provider-switch key guard uses the stored
+    # provider and API key.
+    if getattr(settings_obj, "id", None) is not None:
+        db.session.refresh(settings_obj)
     installation_config = get_installation_config()
     timezones = get_available_timezones()
     peppol_env_enabled = (os.getenv("PEPPOL_ENABLED", "false") or "").strip().lower() in {"1", "true", "yes", "y", "on"}
@@ -1817,6 +1843,35 @@ def settings():
     }
 
     if request.method == "POST":
+        from app.services.llm_service import NAMED_PROVIDERS, PROVIDER_PRESETS, ROUTING_STRATEGIES
+
+        ai_provider = (request.form.get("ai_provider") or "ollama").strip().lower()
+        if ai_provider == "custom":
+            ai_provider = "openai_compatible"
+        if ai_provider not in NAMED_PROVIDERS:
+            ai_provider = "ollama"
+
+        # Reject an implicit key transfer before changing any settings. Clearing
+        # the database secret alone would still fall back to AI_API_KEY.
+        previous_provider = ai_config["provider"]
+        ai_clear_key = request.form.get("ai_clear_api_key") == "on"
+        ai_api_key = (request.form.get("ai_api_key") or "").strip()
+        if (
+            ai_provider != previous_provider
+            and {"cheaperinference", "infer", "martllm", "anubisrouter", "gmicloud", "trustedrouter"}
+            & {previous_provider, ai_provider}
+            and ai_config["api_key_set"]
+        ):
+            if ai_clear_key and (current_app.config.get("AI_API_KEY") or "").strip():
+                flash(
+                    _("Unset AI_API_KEY on the server or enter a new key without selecting Clear stored API key."),
+                    "error",
+                )
+                return redirect(url_for("admin.settings"))
+            if not ai_clear_key and not ai_api_key:
+                flash(_("Enter a new API key or clear the stored key before switching providers."), "error")
+                return redirect(url_for("admin.settings"))
+
         # Validate timezone
         timezone = request.form.get("timezone") or settings_obj.timezone
         try:
@@ -1905,6 +1960,7 @@ def settings():
             settings_obj.company_country = country
             settings_obj.company_iban = (request.form.get("company_iban", "") or "").strip().replace(" ", "")
             settings_obj.company_bic = (request.form.get("company_bic", "") or "").strip().replace(" ", "")
+            settings_obj.company_nano_address = (request.form.get("company_nano_address", "") or "").strip().lower()
             settings_obj.company_codice_fiscale = (request.form.get("company_codice_fiscale", "") or "").strip().upper()
             settings_obj.company_regime_fiscale = (
                 request.form.get("company_regime_fiscale", "") or "RF01"
@@ -2151,13 +2207,6 @@ def settings():
             else:
                 settings_obj.ai_enabled = None
 
-            ai_provider = (request.form.get("ai_provider") or "ollama").strip().lower()
-            if ai_provider == "custom":
-                ai_provider = "openai_compatible"
-            from app.services.llm_service import NAMED_PROVIDERS, PROVIDER_PRESETS, ROUTING_STRATEGIES
-
-            if ai_provider not in NAMED_PROVIDERS:
-                ai_provider = "ollama"
             settings_obj.ai_provider = ai_provider
             settings_obj.ai_base_url = (request.form.get("ai_base_url") or "").strip()
             # If base URL left blank for a named preset, store the preset default so runtime is explicit.
@@ -2166,12 +2215,10 @@ def settings():
             settings_obj.ai_model = (request.form.get("ai_model") or "").strip()
             routing = (request.form.get("ai_routing_strategy") or "").strip().lower()
             settings_obj.ai_routing_strategy = routing if routing in ROUTING_STRATEGIES else ""
-            if request.form.get("ai_clear_api_key") == "on":
+            if ai_clear_key:
                 settings_obj.set_secret("ai_api_key", "")
-            else:
-                ai_api_key = (request.form.get("ai_api_key") or "").strip()
-                if ai_api_key:
-                    settings_obj.set_secret("ai_api_key", ai_api_key)
+            elif ai_api_key:
+                settings_obj.set_secret("ai_api_key", ai_api_key)
             try:
                 settings_obj.ai_timeout_seconds = max(1, min(300, int(request.form.get("ai_timeout_seconds") or 30)))
             except (TypeError, ValueError):
@@ -2212,7 +2259,7 @@ def settings():
 
                     send_census_on_opt_in()
                 except Exception as e:
-                    safe_log(current_app.logger, "debug", "Census opt-in send failed: %s", e)
+                    safe_log(current_app.logger, "debug", "Census enable send failed: %s", e)
 
         # Ensure settings object is in the session (important for new instances)
         if settings_obj not in db.session:

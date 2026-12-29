@@ -103,6 +103,7 @@ class Settings(db.Model):
     company_country = db.Column(db.String(2), default="", nullable=True)  # ISO 3166-1 alpha-2
     company_iban = db.Column(db.String(34), default="", nullable=True)
     company_bic = db.Column(db.String(11), default="", nullable=True)
+    company_nano_address = db.Column(db.String(65), default="", nullable=True)  # Nano (XNO) payment address
     # Italian FatturaPA / SDI company fields
     company_codice_fiscale = db.Column(db.String(16), default="", nullable=True)
     company_regime_fiscale = db.Column(db.String(4), default="RF01", nullable=True)
@@ -335,6 +336,7 @@ class Settings(db.Model):
         self.company_country = kwargs.get("company_country", "")
         self.company_iban = kwargs.get("company_iban", "")
         self.company_bic = kwargs.get("company_bic", "")
+        self.company_nano_address = kwargs.get("company_nano_address", "")
         self.company_codice_fiscale = kwargs.get("company_codice_fiscale", "")
         self.company_regime_fiscale = kwargs.get("company_regime_fiscale", "RF01")
         self.company_provincia = kwargs.get("company_provincia", "")
@@ -513,11 +515,22 @@ class Settings(db.Model):
         preset = PROVIDER_PRESETS.get(provider) or {}
         stored_base = (getattr(self, "ai_base_url", "") or "").strip()
         env_base = (cfg("AI_BASE_URL", "") or "").strip()
-        base_url = stored_base or env_base or (preset.get("base_url") or "http://127.0.0.1:11434")
+        # SDK providers (LiteLLM) route by model string and treat a blank base URL as "call the upstream
+        # directly", so they must not inherit the Ollama fallbacks, nor AI_BASE_URL / AI_MODEL when those
+        # describe a different env-configured provider.
+        sdk_provider = bool(preset.get("sdk"))
+        ignore_env = sdk_provider and (cfg("AI_PROVIDER", "") or "").strip().lower() != provider
+        if ignore_env:
+            env_base = ""
+        default_base = "" if sdk_provider else "http://127.0.0.1:11434"
+        base_url = stored_base or env_base or (preset.get("base_url") or default_base)
 
         stored_model = (getattr(self, "ai_model", "") or "").strip()
         env_model = (cfg("AI_MODEL", "") or "").strip()
-        model = stored_model or env_model or (preset.get("default_model") or "llama3.1")
+        if ignore_env:
+            env_model = ""
+        default_model = "" if sdk_provider else "llama3.1"
+        model = stored_model or env_model or (preset.get("default_model") or default_model)
 
         timeout = getattr(self, "ai_timeout_seconds", None) or cfg("AI_TIMEOUT_SECONDS", 30)
         context_limit = getattr(self, "ai_context_limit", None) or cfg("AI_CONTEXT_LIMIT", 40)
@@ -694,6 +707,7 @@ class Settings(db.Model):
             "company_country": getattr(self, "company_country", "") or "",
             "company_iban": getattr(self, "company_iban", "") or "",
             "company_bic": getattr(self, "company_bic", "") or "",
+            "company_nano_address": getattr(self, "company_nano_address", "") or "",
             "company_codice_fiscale": getattr(self, "company_codice_fiscale", "") or "",
             "company_regime_fiscale": getattr(self, "company_regime_fiscale", "") or "RF01",
             "company_provincia": getattr(self, "company_provincia", "") or "",

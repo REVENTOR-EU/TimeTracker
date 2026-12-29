@@ -148,6 +148,8 @@ class Config:
     OIDC_GROUPS_CLAIM = os.getenv("OIDC_GROUPS_CLAIM", "groups")
     OIDC_ADMIN_GROUP = os.getenv("OIDC_ADMIN_GROUP")  # optional
     OIDC_ADMIN_EMAILS = [e.strip().lower() for e in os.getenv("OIDC_ADMIN_EMAILS", "").split(",") if e.strip()]
+    # Optional: link an existing local account by verified IdP email. Default off.
+    SSO_LINK_BY_VERIFIED_EMAIL = os.getenv("SSO_LINK_BY_VERIFIED_EMAIL", "false").lower() == "true"
     OIDC_POST_LOGOUT_REDIRECT_URI = os.getenv("OIDC_POST_LOGOUT_REDIRECT_URI")
 
     # OIDC group -> RBAC Role name mapping (JSON object).
@@ -393,8 +395,10 @@ class Config:
     # AI helper (server-side provider configuration; keys are never sent to clients)
     AI_ENABLED = os.getenv("AI_ENABLED", "false").lower() == "true"
     AI_PROVIDER = os.getenv("AI_PROVIDER", "ollama").strip().lower()
-    AI_BASE_URL = os.getenv("AI_BASE_URL", "http://127.0.0.1:11434").strip()
-    AI_MODEL = os.getenv("AI_MODEL", "llama3.1").strip()
+    # LiteLLM routes by model string and calls the upstream directly unless a proxy URL is set,
+    # so it gets no Ollama defaults.
+    AI_BASE_URL = os.getenv("AI_BASE_URL", "" if AI_PROVIDER == "litellm" else "http://127.0.0.1:11434").strip()
+    AI_MODEL = os.getenv("AI_MODEL", "" if AI_PROVIDER == "litellm" else "llama3.1").strip()
     AI_API_KEY = os.getenv("AI_API_KEY", "").strip()
     AI_TIMEOUT_SECONDS = max(1, int(os.getenv("AI_TIMEOUT_SECONDS", "30")))
     AI_CONTEXT_LIMIT = max(5, int(os.getenv("AI_CONTEXT_LIMIT", "40")))
@@ -421,6 +425,8 @@ class Config:
     SAML_CLOCK_SKEW_SECONDS = int(os.getenv("SAML_CLOCK_SKEW_SECONDS", "120"))
     SAML_ADMIN_GROUP = os.getenv("SAML_ADMIN_GROUP", "").strip() or None
     SAML_ADMIN_EMAILS = [e.strip().lower() for e in os.getenv("SAML_ADMIN_EMAILS", "").split(",") if e.strip()]
+    # IdP-initiated SSO (unsolicited ACS responses). Default off; SP-initiated requires InResponseTo.
+    SAML_ALLOW_IDP_INITIATED = os.getenv("SAML_ALLOW_IDP_INITIATED", "false").lower() == "true"
 
     # Password reset
     PASSWORD_RESET_TOKEN_MAX_AGE_SECONDS = max(300, int(os.getenv("PASSWORD_RESET_TOKEN_MAX_AGE_SECONDS", "3600")))

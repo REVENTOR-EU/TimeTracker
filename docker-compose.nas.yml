@@ -17,6 +17,7 @@ services:
     container_name: timetracker-app
     environment:
       - TZ=${TZ:-Europe/Brussels}
+      - COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-timetracker}
       - CURRENCY=${CURRENCY:-EUR}
       - ROUNDING_MINUTES=${ROUNDING_MINUTES:-1}
       - SINGLE_ACTIVE_TIMER=${SINGLE_ACTIVE_TIMER:-true}
@@ -45,7 +46,7 @@ services:
       - PREFERRED_URL_SCHEME=${PREFERRED_URL_SCHEME:-http}
       # Optional features (off by default)
       - AI_ENABLED=${AI_ENABLED:-false}
-      # Leave ENABLE_TELEMETRY unset so Admin/setup preference applies (ops override: true|false).
+      # Leave ENABLE_TELEMETRY unset so Admin/setup preference applies (on by default for new setups; ops override: true|false).
     ports:
       - "${HTTP_PORT:-8080}:8080"
     volumes:

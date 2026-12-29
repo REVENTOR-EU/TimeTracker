@@ -84,7 +84,7 @@ def hours_by_day():
                 {
                     "label": "Hours Worked",
                     "data": list(date_data.values()),
-                    "borderColor": "#4F46E5",
+                    "borderColor": "#1B4D89",
                     "backgroundColor": "rgba(59, 130, 246, 0.1)",
                     "tension": 0.4,
                     "fill": True,
@@ -241,7 +241,7 @@ def hours_by_project():
 
     # Generate colors for each project
     colors = [
-        "#4F46E5",
+        "#1B4D89",
         "#10b981",
         "#f59e0b",
         "#ef4444",
@@ -250,7 +250,7 @@ def hours_by_project():
         "#84cc16",
         "#f97316",
         "#ec4899",
-        "#6366f1",
+        "#4a84c0",
     ]
 
     return jsonify(
@@ -306,7 +306,7 @@ def hours_by_user():
                     "label": "Hours",
                     "data": data,
                     "backgroundColor": "rgba(59, 130, 246, 0.8)",
-                    "borderColor": "#4F46E5",
+                    "borderColor": "#1B4D89",
                     "borderWidth": 2,
                 }
             ],
@@ -650,7 +650,7 @@ def project_efficiency():
                     "label": "Hours",
                     "data": hours_data,
                     "backgroundColor": "rgba(59, 130, 246, 0.8)",
-                    "borderColor": "#4F46E5",
+                    "borderColor": "#1B4D89",
                     "borderWidth": 2,
                     "yAxisID": "y",
                 },
@@ -798,9 +798,7 @@ def summary_with_comparison():
     ).filter(Payment.payment_date >= start_date, Payment.payment_date <= end_date, Payment.status == "completed")
 
     if not current_user.is_admin:
-        payment_query = (
-            payment_query.join(Invoice).join(Project).join(TimeEntry).filter(TimeEntry.user_id == current_user.id)
-        )
+        payment_query = payment_query.join(Invoice).filter(Invoice.created_by == current_user.id)
 
     payment_result = payment_query.first()
     total_payments = float(payment_result.total_payments or 0)
@@ -1135,9 +1133,7 @@ def payments_over_time():
     ).filter(Payment.payment_date >= start_date, Payment.payment_date <= end_date)
 
     if not current_user.is_admin:
-        query = (
-            query.join(Invoice).join(Project).join(TimeEntry).filter(TimeEntry.user_id == current_user.id).distinct()
-        )
+        query = query.join(Invoice).filter(Invoice.created_by == current_user.id)
 
     results = query.group_by(func.date(Payment.payment_date)).all()
 
@@ -1191,9 +1187,7 @@ def payments_by_status():
     ).filter(Payment.payment_date >= start_date, Payment.payment_date <= end_date)
 
     if not current_user.is_admin:
-        query = (
-            query.join(Invoice).join(Project).join(TimeEntry).filter(TimeEntry.user_id == current_user.id).distinct()
-        )
+        query = query.join(Invoice).filter(Invoice.created_by == current_user.id)
 
     results = query.group_by(Payment.status).all()
 
@@ -1207,7 +1201,7 @@ def payments_by_status():
         labels.append(status.title() if status else "Unknown")
         counts.append(count)
         amounts.append(float(amount or 0))
-        background_colors.append(colors.get(status, "#4F46E5"))
+        background_colors.append(colors.get(status, "#1B4D89"))
 
     return jsonify(
         {
@@ -1232,16 +1226,14 @@ def payments_by_method():
     ).filter(Payment.payment_date >= start_date, Payment.payment_date <= end_date, Payment.method.isnot(None))
 
     if not current_user.is_admin:
-        query = (
-            query.join(Invoice).join(Project).join(TimeEntry).filter(TimeEntry.user_id == current_user.id).distinct()
-        )
+        query = query.join(Invoice).filter(Invoice.created_by == current_user.id)
 
     results = query.group_by(Payment.method).order_by(func.sum(Payment.amount).desc()).all()
 
     labels = []
     amounts = []
     colors = [
-        "#4F46E5",
+        "#1B4D89",
         "#10b981",
         "#f59e0b",
         "#ef4444",
@@ -1250,7 +1242,7 @@ def payments_by_method():
         "#84cc16",
         "#f97316",
         "#ec4899",
-        "#6366f1",
+        "#4a84c0",
     ]
 
     for idx, (method, _, amount) in enumerate(results):
@@ -1294,10 +1286,8 @@ def payment_summary():
     ).filter(Payment.payment_date >= prev_start_date, Payment.payment_date <= prev_end_date)
 
     if not current_user.is_admin:
-        current_query = (
-            current_query.join(Invoice).join(Project).join(TimeEntry).filter(TimeEntry.user_id == current_user.id)
-        )
-        prev_query = prev_query.join(Invoice).join(Project).join(TimeEntry).filter(TimeEntry.user_id == current_user.id)
+        current_query = current_query.join(Invoice).filter(Invoice.created_by == current_user.id)
+        prev_query = prev_query.join(Invoice).filter(Invoice.created_by == current_user.id)
 
     current_result = current_query.first()
     prev_result = prev_query.first()
@@ -1319,9 +1309,7 @@ def payment_summary():
     )
 
     if not current_user.is_admin:
-        status_query = (
-            status_query.join(Invoice).join(Project).join(TimeEntry).filter(TimeEntry.user_id == current_user.id)
-        )
+        status_query = status_query.join(Invoice).filter(Invoice.created_by == current_user.id)
 
     status_results = status_query.group_by(Payment.status).all()
 
@@ -1392,9 +1380,7 @@ def revenue_vs_payments():
     )
 
     if not current_user.is_admin:
-        payment_query = (
-            payment_query.join(Invoice).join(Project).join(TimeEntry).filter(TimeEntry.user_id == current_user.id)
-        )
+        payment_query = payment_query.join(Invoice).filter(Invoice.created_by == current_user.id)
 
     actual_payments = payment_query.scalar() or 0
     actual_payments = float(actual_payments)

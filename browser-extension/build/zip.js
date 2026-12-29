@@ -23,6 +23,7 @@ const INCLUDE = [
   'options',
   'styles',
   'lib/api.js',
+  'lib/messages.js',
   'lib/format.js',
   'lib/icons.js',
   'dev/mock.js',

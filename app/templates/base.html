@@ -211,6 +211,7 @@
         {% endif %}
 
     </div>
+    <script src="{{ static_url('js/escape-html.js') }}"></script>
     <script src="{{ url_for('static', filename='vendor/animejs/anime.min.js') }}"></script>
     <script src="{{ url_for('static', filename='vendor/flatpickr/flatpickr.min.js') }}"></script>
     <script src="{{ asset_url('core-a1') }}"></script>
@@ -805,14 +806,15 @@
             const btn = (sidebar && sidebar.querySelector('[data-dropdown="' + id + '"]'))
                 || document.querySelector('[data-dropdown="' + id + '"]');
             if (!dropdown || !btn) return;
+            const inSidebar = !!sidebar && sidebar.contains(btn);
 
             const collapsed = document.documentElement.classList.contains('sidebar-collapsed')
                 || (document.getElementById('appShell') || {}).classList.contains('sidebar-collapsed');
-            if (collapsed && window.innerWidth >= 768) return;
+            if (inSidebar && collapsed && window.innerWidth >= 768) return;
 
             const willOpen = dropdown.classList.contains('hidden');
 
-            if (sidebar) {
+            if (inSidebar) {
                 sidebar.querySelectorAll('[data-dropdown]').forEach(function(otherBtn) {
                     const otherId = otherBtn.getAttribute('data-dropdown');
                     if (otherId === id) return;
@@ -843,7 +845,7 @@
         })();
 
         document.addEventListener('click', function(e) {
-            var dropdownBtn = e.target.closest('#sidebar [data-dropdown]');
+            var dropdownBtn = e.target.closest('[data-dropdown]');
             if (dropdownBtn) {
                 toggleDropdown(dropdownBtn.getAttribute('data-dropdown'), e);
                 return;

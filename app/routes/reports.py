@@ -41,6 +41,7 @@ except ImportError:
 
 reports_bp = Blueprint("reports", __name__)
 from app.utils.module_helpers import module_enabled
+from app.utils.spreadsheet_safe import csv_writer, sanitize_workbook
 
 
 @reports_bp.route("/reports")
@@ -428,7 +429,7 @@ def export_csv():
 
         # Create CSV
         output = io.StringIO()
-        writer = csv.writer(output, delimiter=delimiter)
+        writer = csv_writer(output, delimiter=delimiter)
 
         # Write header with task column
         writer.writerow(
@@ -684,6 +685,24 @@ def summary_report():
     )
 
 
+def _task_report_scope(project_id, user_id):
+    """Apply can_view_all / project scope for task reports.
+
+    Returns (project_id, user_id, error_msg, allowed_project_ids).
+    """
+    from app.utils.scope_filter import get_allowed_project_ids, user_can_access_project
+
+    can_view_all = current_user.is_admin or current_user.has_permission("view_all_time_entries")
+    if user_id and not can_view_all and user_id != current_user.id:
+        return project_id, user_id, _("You do not have permission to view other users' time entries"), None
+    if not can_view_all:
+        user_id = current_user.id
+    if project_id and not user_can_access_project(current_user, project_id):
+        return project_id, user_id, _("You do not have permission to view this project"), None
+    allowed_project_ids = get_allowed_project_ids(current_user)
+    return project_id, user_id, None, allowed_project_ids
+
+
 @reports_bp.route("/reports/tasks")
 @login_required
 @module_enabled("reports")
@@ -717,6 +736,12 @@ def task_report():
         flash(_("Invalid date format"), "error")
         return render_template("reports/task_report.html", projects=projects, users=users)
 
+    scoped = _task_report_scope(project_id, user_id)
+    if scoped[2]:
+        flash(scoped[2], "error")
+        return render_template("reports/task_report.html", projects=projects, users=users)
+    project_id, user_id, _scope_err, allowed_project_ids = scoped
+
     # Base tasks query: all tasks that have time entries within the date range
     tasks_query = Task.query.join(TimeEntry, TimeEntry.task_id == Task.id).filter(
         TimeEntry.end_time.isnot(None), TimeEntry.start_time >= start_dt, TimeEntry.start_time <= end_dt
@@ -724,6 +749,8 @@ def task_report():
 
     if project_id:
         tasks_query = tasks_query.filter(TimeEntry.project_id == project_id)
+    elif allowed_project_ids is not None:
+        tasks_query = tasks_query.filter(TimeEntry.project_id.in_(allowed_project_ids or []))
 
     # Optional: only tasks that have time entries by a specific user
     if user_id:
@@ -895,7 +922,13 @@ def time_entries_report():
     if scope_c is not None:
         clients_query = clients_query.filter(scope_c)
     clients = clients_query.all()
-    tasks = Task.query.order_by(Task.name).all()
+    from app.utils.scope_filter import get_allowed_project_ids
+
+    allowed_project_ids = get_allowed_project_ids(current_user)
+    tasks_query = Task.query
+    if allowed_project_ids is not None:
+        tasks_query = tasks_query.filter(Task.project_id.in_(allowed_project_ids or [-1]))
+    tasks = tasks_query.order_by(Task.name).all()
 
     base_query, start_dt, end_dt, start_date, end_date = _time_entries_report_query(
         request, require_dates=True, return_query=True
@@ -1030,7 +1063,7 @@ def time_entries_export_csv():
     settings = Settings.get_settings()
     delimiter = settings.export_delimiter
     output = io.StringIO()
-    writer = csv.writer(output, delimiter=delimiter)
+    writer = csv_writer(output, delimiter=delimiter)
     headers = [
         _("Date"),
         _("Start"),
@@ -1415,6 +1448,7 @@ def export_user_excel():
 
     # Save to BytesIO
     output = io.BytesIO()
+    sanitize_workbook(wb)
     wb.save(output)
     output.seek(0)
 
@@ -1539,6 +1573,12 @@ def export_task_excel():
         flash(_("Invalid date format"), "error")
         return redirect(url_for("reports.task_report"))
 
+    scoped = _task_report_scope(project_id, user_id)
+    if scoped[2]:
+        flash(scoped[2], "error")
+        return redirect(url_for("reports.task_report"))
+    project_id, user_id, _scope_err, allowed_project_ids = scoped
+
     # Get tasks: all tasks that have time entries within the date range (eager load to avoid N+1)
     tasks_query = Task.query.join(TimeEntry, TimeEntry.task_id == Task.id).filter(
         TimeEntry.end_time.isnot(None), TimeEntry.start_time >= start_dt, TimeEntry.start_time <= end_dt
@@ -1546,6 +1586,8 @@ def export_task_excel():
 
     if project_id:
         tasks_query = tasks_query.filter(TimeEntry.project_id == project_id)
+    elif allowed_project_ids is not None:
+        tasks_query = tasks_query.filter(TimeEntry.project_id.in_(allowed_project_ids or []))
 
     if user_id:
         tasks_query = tasks_query.filter(TimeEntry.user_id == user_id)
@@ -1638,6 +1680,7 @@ def export_task_excel():
 
     # Save to BytesIO
     output = io.BytesIO()
+    sanitize_workbook(wb)
     wb.save(output)
     output.seek(0)
 
@@ -2032,6 +2075,7 @@ def export_unpaid_hours_excel():
 
     # Save to BytesIO
     output = io.BytesIO()
+    sanitize_workbook(wb)
     wb.save(output)
     output.seek(0)
 
@@ -2101,7 +2145,7 @@ def utilization_report():
         import io
 
         output = io.StringIO()
-        writer = csv.writer(output)
+        writer = csv_writer(output)
         writer.writerow(["Name", "Billable Hours", "Non-billable Hours", "Total Hours", "Utilization %"])
         for row in rows:
             writer.writerow(
@@ -2135,6 +2179,46 @@ def utilization_report():
         billable_hours=billable_hours,
         non_billable_hours=non_billable,
         can_view_all=can_view_all,
+    )
+
+
+@reports_bp.route("/reports/receivables-aging")
+@login_required
+@module_enabled("reports")
+@module_enabled("invoices")
+def receivables_aging_report():
+    """Open invoice balances by client, currency and days past due."""
+    from app.services.receivables_aging_service import BUCKETS, get_receivables_aging
+    from app.utils.timezone import get_app_timezone, local_now
+
+    # Calendar day in the app timezone, as for the dashboard banner and the daily overdue check.
+    as_of = local_now().date()
+    data = get_receivables_aging(user_id=current_user.id, is_admin=current_user.is_admin, as_of=as_of)
+
+    if request.args.get("export") == "csv":
+        output = io.StringIO()
+        writer = csv_writer(output)
+        writer.writerow(
+            ["Client", "Currency", "Invoices", "Not Due", "1-30", "31-60", "61-90", "Over 90", "Total", "As Of"]
+        )
+        for row in data["rows"]:
+            amounts = [f"{row[key]:.2f}" for key in (*BUCKETS, "total")]
+            writer.writerow([row["client_name"], row["currency"], row["invoice_count"], *amounts, as_of.isoformat()])
+        return current_app.response_class(
+            output.getvalue(),
+            mimetype="text/csv",
+            headers={"Content-Disposition": f"attachment; filename=receivables-aging-{as_of.isoformat()}.csv"},
+        )
+
+    record_report_generation_for_current_user()
+    log_event("report.viewed", user_id=current_user.id, report_type="receivables_aging")
+    return render_template(
+        "reports/receivables_aging.html",
+        rows=data["rows"],
+        totals=data["totals"],
+        buckets=BUCKETS,
+        as_of=as_of,
+        timezone_name=get_app_timezone(),
     )
 
 
