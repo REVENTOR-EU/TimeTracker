@@ -84,6 +84,7 @@ class TimerNotifier extends StateNotifier<TimerState> {
     // server polls only burn the API rate limit (5s polling exhausted the
     // 1000/hour default limit and made pause return 429).
     Future.delayed(const Duration(seconds: 30), () {
+      if (!mounted) return; // signed out in the meantime
       if (state.isActive && repository != null) {
         _loadTimerStatus(silent: true);
         _startPolling();
