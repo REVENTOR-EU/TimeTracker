@@ -6069,30 +6069,50 @@ async function initializePDFEditor() {
                     const _rawLineW = Number(lineAttrs.strokeWidth);
                     const lineStrokeW = (Number.isFinite(_rawLineW) && _rawLineW > 0) ? _rawLineW : 1;
 
+                    // Preserve custom imported table columns & row_template when present
+                    const customCols = (child.getAttr && child.getAttr('pdfTableColumns')) || attrs.pdfTableColumns;
+                    const customRowTpl = (child.getAttr && child.getAttr('pdfTableRowTemplate')) || attrs.pdfTableRowTemplate;
+                    const customData = (child.getAttr && child.getAttr('pdfTableData')) || attrs.pdfTableData;
+
                     // Add to ReportLab template JSON - items table
                     {% raw %}
-                    const itemsData = '{{ invoice.all_line_items }}';
-                    const itemsRowTemplate = {
+                    const itemsData = customData || '{{ invoice.all_line_items }}';
+                    const defaultItemsRowTemplate = {
                         description: '{{ item.description }}',
                         quantity: '{{ item.quantity }}',
                         unit_price: '{{ format_money(item.unit_price) }}',
                         total_amount: '{{ format_money(item.total_amount) }}'
                     };
                     {% endraw %}
+                    let finalColumns;
+                    let finalRowTemplate;
+                    if (Array.isArray(customCols) && customCols.length > 0 && customRowTpl && typeof customRowTpl === 'object') {
+                        const rawHeaderParts = headerText && headerText.includes('|')
+                            ? headerText.split('|').map(part => part.trim())
+                            : null;
+                        finalColumns = customCols.map((c, idx) => ({
+                            ...c,
+                            header: (rawHeaderParts && rawHeaderParts[idx]) ? rawHeaderParts[idx] : (c.header || '')
+                        }));
+                        finalRowTemplate = customRowTpl;
+                    } else {
+                        finalColumns = [
+                            {width: colPtsItems[0], header: headerParts[0] || 'Description', field: 'description', align: 'left'},
+                            {width: colPtsItems[1], header: headerParts[1] || 'Qty', field: 'quantity', align: 'center'},
+                            {width: colPtsItems[2], header: headerParts[2] || 'Unit Price', field: 'unit_price', align: 'right'},
+                            {width: colPtsItems[3], header: headerParts[3] || 'Total', field: 'total_amount', align: 'right'}
+                        ];
+                        finalRowTemplate = defaultItemsRowTemplate;
+                    }
                     templateJson.elements.push({
                         type: 'table',
                         x: pxToPt(tableX),
                         y: pxToPt(tableY),
                         width: totalPtItems,
                         opacity: opacity,
-                        columns: [
-                            {width: colPtsItems[0], header: headerParts[0] || 'Description', field: 'description', align: 'left'},
-                            {width: colPtsItems[1], header: headerParts[1] || 'Qty', field: 'quantity', align: 'center'},
-                            {width: colPtsItems[2], header: headerParts[2] || 'Unit Price', field: 'unit_price', align: 'right'},
-                            {width: colPtsItems[3], header: headerParts[3] || 'Total', field: 'total_amount', align: 'right'}
-                        ],
+                        columns: finalColumns,
                         data: itemsData,
-                        row_template: itemsRowTemplate,
+                        row_template: finalRowTemplate,
                         style: {
                             headerBackground: '#f8f9fa',
                             headerTextColor: headerTextHex,
