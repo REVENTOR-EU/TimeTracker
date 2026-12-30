@@ -110,12 +110,20 @@ export function initInsightsTab(ctx) {
     els.topProjects.innerHTML = '';
     for (const p of top) {
       const row = document.createElement('div');
-      row.className = 'top-row';
+      row.className = 'top-row is-clickable';
       const name = p.project_name || `Project #${p.project_id ?? ''}`;
+      row.title = `Select ${decodeEntities(name)}`;
       row.innerHTML =
         `<span class="pdot" style="background:${colorForProject(p.project_id)}"></span>` +
         `<span class="top-name"></span><span class="top-h">${formatHours(p.hours || 0)}</span>`;
       row.querySelector('.top-name').textContent = decodeEntities(name);
+      row.addEventListener('click', () => {
+        const proj = ctx.state.projects.find((item) => item.id === p.project_id);
+        if (proj) {
+          ctx.selectProject(proj);
+          ctx.switchTab('timer');
+        }
+      });
       els.topProjects.appendChild(row);
 
       const track = document.createElement('div');

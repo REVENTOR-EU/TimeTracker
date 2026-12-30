@@ -32,6 +32,7 @@ const els = {
   userName: el('user-name'),
   userSub: el('user-sub'),
   badgeToggle: el('badge-toggle'),
+  urlSuggestToggle: el('url-suggest-toggle'),
   idleValue: el('idle-value'),
   idleActionValue: el('idle-action-value'),
   shortcutToggle: el('shortcut-toggle'),
@@ -285,12 +286,20 @@ async function renderShortcuts() {
 }
 
 async function renderBadgePref() {
-  const { badge_show_elapsed = true } = await chrome.storage.local.get('badge_show_elapsed');
+  const { badge_show_elapsed = true, url_suggest_enabled = true } = await chrome.storage.local.get([
+    'badge_show_elapsed',
+    'url_suggest_enabled',
+  ]);
   els.badgeToggle.checked = Boolean(badge_show_elapsed);
+  if (els.urlSuggestToggle) els.urlSuggestToggle.checked = Boolean(url_suggest_enabled);
 }
 
 els.badgeToggle.addEventListener('change', async () => {
   await chrome.storage.local.set({ badge_show_elapsed: els.badgeToggle.checked });
+});
+
+els.urlSuggestToggle?.addEventListener('change', async () => {
+  await chrome.storage.local.set({ url_suggest_enabled: els.urlSuggestToggle.checked });
 });
 
 els.loginBtn.addEventListener('click', connectWithPassword);

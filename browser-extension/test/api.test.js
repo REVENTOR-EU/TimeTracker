@@ -136,3 +136,54 @@ test('updateTimeEntry PATCHes partial fields on the entry', async () => {
 
   delete globalThis.fetch;
 });
+
+test('createTimeEntry and deleteTimeEntry call /api/v1/time-entries', async () => {
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    return { ok: true, text: async () => JSON.stringify({ time_entry: { id: 777 } }) };
+  };
+
+  const client = new ApiClient('https://tracker.test', 'tt_demo');
+  await client.createTimeEntry({
+    projectId: 10,
+    taskId: 20,
+    durationSeconds: 1800,
+    notes: 'google-test manual',
+    billable: false,
+  });
+  await client.deleteTimeEntry(777);
+
+  assert.equal(calls[0].url, 'https://tracker.test/api/v1/time-entries');
+  assert.equal(calls[0].init.method, 'POST');
+  const body = JSON.parse(calls[0].init.body);
+  assert.equal(body.project_id, 10);
+  assert.equal(body.task_id, 20);
+  assert.equal(body.duration_seconds, 1800);
+  assert.equal(body.billable, false);
+
+  assert.equal(calls[1].url, 'https://tracker.test/api/v1/time-entries/777');
+  assert.equal(calls[1].init.method, 'DELETE');
+
+  delete globalThis.fetch;
+});
+
+test('addFavoriteProject and removeFavoriteProject call favorites endpoints', async () => {
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    return { ok: true, text: async () => JSON.stringify({ ok: true }) };
+  };
+
+  const client = new ApiClient('https://tracker.test', 'tt_demo');
+  await client.addFavoriteProject(42);
+  await client.removeFavoriteProject(42);
+
+  assert.equal(calls[0].url, 'https://tracker.test/api/v1/users/me/favorites/projects');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(JSON.parse(calls[0].init.body).project_id, 42);
+  assert.equal(calls[1].url, 'https://tracker.test/api/v1/users/me/favorites/projects/42');
+  assert.equal(calls[1].init.method, 'DELETE');
+
+  delete globalThis.fetch;
+});

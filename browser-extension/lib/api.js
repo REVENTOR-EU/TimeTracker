@@ -348,6 +348,26 @@ export class ApiClient {
     return this.request('GET', `/api/v1/tasks${q ? `?${q}` : ''}`);
   }
 
+  /** Fetch open tasks across projects (capped at 3 pages = 300 tasks for fast search). */
+  async getAllTasks(params = {}) {
+    const perPage = params.per_page || 100;
+    const maxPages = params.maxPages || 3;
+    let page = 1;
+    const byId = new Map();
+    while (page <= maxPages) {
+      const resp = await this.getTasks({ ...params, per_page: perPage, page });
+      for (const t of resp?.tasks || []) {
+        if (t && t.id != null && !byId.has(t.id)) {
+          byId.set(t.id, t);
+        }
+      }
+      const pages = resp?.pagination?.pages ?? 1;
+      if (page >= pages) break;
+      page += 1;
+    }
+    return { tasks: Array.from(byId.values()) };
+  }
+
   createTask({ name, projectId, description }) {
     const body = { name, project_id: projectId };
     if (description) body.description = description;
@@ -371,6 +391,16 @@ export class ApiClient {
 
   getFavoriteProjects() {
     return this.request('GET', '/api/v1/users/me/favorites/projects');
+  }
+
+  addFavoriteProject(projectId) {
+    return this.request('POST', '/api/v1/users/me/favorites/projects', {
+      project_id: Number(projectId),
+    });
+  }
+
+  removeFavoriteProject(projectId) {
+    return this.request('DELETE', `/api/v1/users/me/favorites/projects/${Number(projectId)}`);
   }
 
   getUsersMe() {
@@ -416,9 +446,38 @@ export class ApiClient {
     return this.request('GET', `/api/v1/weekly-goals${q ? `?${q}` : ''}`);
   }
 
-  /** Partial update — used for quick notes on the running entry. */
+  /** Create a manual time entry. */
+  createTimeEntry({
+    projectId = null,
+    clientId = null,
+    taskId = null,
+    startTime = null,
+    endTime = null,
+    durationSeconds = null,
+    notes = '',
+    tags = '',
+    billable = true,
+  }) {
+    const body = { billable: Boolean(billable), source: 'manual' };
+    if (projectId) body.project_id = Number(projectId);
+    if (clientId && !projectId) body.client_id = Number(clientId);
+    if (taskId) body.task_id = Number(taskId);
+    if (startTime) body.start_time = startTime;
+    if (endTime) body.end_time = endTime;
+    if (durationSeconds != null) body.duration_seconds = Math.round(Number(durationSeconds));
+    if (notes) body.notes = notes;
+    if (tags) body.tags = tags;
+    return this.request('POST', '/api/v1/time-entries', body);
+  }
+
+  /** Partial update — used for quick notes, billable, tags, task, or start time. */
   updateTimeEntry(entryId, fields) {
     return this.request('PATCH', `/api/v1/time-entries/${Number(entryId)}`, fields);
+  }
+
+  /** Delete a time entry (discard accidental timer or remove recent entry). */
+  deleteTimeEntry(entryId) {
+    return this.request('DELETE', `/api/v1/time-entries/${Number(entryId)}`);
   }
 }
 

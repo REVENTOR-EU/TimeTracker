@@ -5,10 +5,12 @@ import {
   dailyTotals,
   entryDurationSeconds,
   formatClock,
+  formatDurationShort,
   formatHM,
   groupEntriesByDay,
   localDateKey,
   noteSuggestions,
+  parseDurationInput,
   weekdayLetter,
   addDays,
 } from '../lib/format.js';
@@ -113,4 +115,23 @@ test('formatBadgeText stays compact for the toolbar', async () => {
   assert.equal(formatBadgeText(5077), '1:24');
   assert.equal(formatBadgeText(600), ':10');
   assert.equal(formatBadgeText(3600 * 12), '12h');
+});
+
+test('parseDurationInput handles common human duration formats', () => {
+  assert.equal(parseDurationInput('45m'), 2700);
+  assert.equal(parseDurationInput('1h 30m'), 5400);
+  assert.equal(parseDurationInput('1h30'), 5400);
+  assert.equal(parseDurationInput('1:30'), 5400);
+  assert.equal(parseDurationInput('1.5'), 5400);
+  assert.equal(parseDurationInput('2h'), 7200);
+  assert.equal(parseDurationInput('30'), 1800);
+  assert.equal(parseDurationInput(''), null);
+  assert.equal(parseDurationInput('1:99'), null);
+  assert.equal(parseDurationInput('abc'), null);
+});
+
+test('formatDurationShort renders concise hours and minutes', () => {
+  assert.equal(formatDurationShort(5400), '1h 30m');
+  assert.equal(formatDurationShort(7200), '2h');
+  assert.equal(formatDurationShort(2700), '45m');
 });

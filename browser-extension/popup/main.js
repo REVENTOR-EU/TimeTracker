@@ -7,6 +7,7 @@ import { ApiClient, elapsedSecondsFromTimer } from '../lib/api.js';
 import {
   addDays,
   entryDurationSeconds,
+  formatHM,
   localDateKey,
 } from '../lib/format.js';
 import { icons } from '../lib/icons.js';
@@ -17,6 +18,7 @@ import { initRecentsTab } from './recents-tab.js';
 const el = (id) => document.getElementById(id);
 
 const els = {
+  todayPill: el('today-pill'),
   conn: el('conn'),
   connText: el('conn-text'),
   settings: el('btn-settings'),
@@ -50,6 +52,8 @@ const state = {
   serverUrl: null,
   timer: null,
   projects: [],
+  clients: [],
+  allTasks: [],
   recentEntries: [],
   weeklyGoal: null,
   weekByProject: [],
@@ -137,13 +141,17 @@ function sortProjects(a, b) {
 
 async function loadDirectory() {
   try {
-    const [projectsResp, favResp, clientsResp] = await Promise.all([
+    const [projectsResp, favResp, clientsResp, tasksResp] = await Promise.all([
       client.getAllProjects({ status: 'active', per_page: 100 }),
       client.getFavoriteProjects().catch(() => ({ favorites: [] })),
       client.getClients({ per_page: 100 }).catch(() => ({ clients: [] })),
+      client.getAllTasks({ status: 'open', per_page: 100, maxPages: 3 }).catch(() => ({ tasks: [] })),
     ]);
     const favIds = new Set((favResp?.favorites || []).map((f) => f.project_id));
-    const clientNames = new Map((clientsResp?.clients || []).map((c) => [c.id, c.name]));
+    state.clients = (clientsResp?.clients || []).sort((a, b) =>
+      String(a.name).localeCompare(String(b.name))
+    );
+    const clientNames = new Map(state.clients.map((c) => [c.id, c.name]));
     const raw = projectsResp?.projects || [];
     state.projects = raw
       .map((p) => ({
@@ -151,20 +159,39 @@ async function loadDirectory() {
         name: p.name,
         client_id: p.client_id ?? null,
         clientName: clientNames.get(p.client_id) || null,
+        billable: p.billable !== false,
         favorite: favIds.has(p.id),
         last_used_at: p.last_used_at ?? null,
       }))
       .sort(sortProjects);
 
+    state.allTasks = (tasksResp?.tasks || []).filter(
+      (t) => t && t.id != null && t.status !== 'done' && t.status !== 'cancelled'
+    );
+
     if (!state.selected.projectId) {
       const { last_project } = await chrome.storage.local.get('last_project');
       const last = state.projects.find((p) => p.id === last_project?.project_id);
-      if (last) state.selected.projectId = last.id;
+      if (last) {
+        state.selected.projectId = last.id;
+        if (last_project?.task_id) {
+          const lastTask = state.allTasks.find(
+            (t) => t.id === last_project.task_id && t.project_id === last.id
+          );
+          if (lastTask) state.selected.taskId = lastTask.id;
+        }
+      }
     }
     timerApi?.renderIdle();
   } catch (error) {
     console.warn('Failed to load projects', error);
   }
+}
+
+function updateTodayPill() {
+  const total = (state.todaySeconds || 0) + activeElapsedSeconds();
+  els.todayPill.hidden = total <= 0;
+  if (total > 0) els.todayPill.textContent = `Today ${formatHM(total)}`;
 }
 
 async function loadWeekData() {
@@ -203,10 +230,12 @@ async function loadWeekData() {
     insightsApi?.renderAll();
     recentsApi?.render();
     timerApi?.renderNoteSuggestions();
+    updateTodayPill();
   } catch (error) {
     console.warn('Failed to load insights', error);
     insightsApi?.renderAll();
     recentsApi?.render();
+    updateTodayPill();
   }
 }
 
@@ -317,6 +346,7 @@ const ctx = {
     void loadWeekData();
   },
   startTracking: (args) => timerApi?.startTracking(args),
+  selectProject: (project, task = null) => timerApi?.selectProject(project, task),
   /** Recents "track again" needs entry duration helpers too. */
   entryDurationFor: (entry) => entryDurationSeconds(entry),
 };

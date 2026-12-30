@@ -74,9 +74,10 @@ export function formatTimeOf(iso) {
 export function entryDurationSeconds(entry, now = Date.now()) {
   if (!entry) return 0;
   if (entry.duration_seconds != null && !entry.is_active) return Number(entry.duration_seconds) || 0;
-  const start = Date.parse(entry.start_time || '');
+  const start = Date.parse(entry.start_time_utc ?? entry.start_time ?? '');
   if (Number.isNaN(start)) return 0;
-  const endRef = entry.paused_at ? Date.parse(entry.paused_at) : now;
+  const pausedRaw = entry.paused_at_utc ?? entry.paused_at;
+  const endRef = pausedRaw ? Date.parse(pausedRaw) : now;
   if (Number.isNaN(endRef)) return 0;
   const breakSec = Number(entry.break_seconds) || 0;
   return Math.max(0, Math.floor((endRef - start) / 1000) - breakSec);
@@ -84,7 +85,7 @@ export function entryDurationSeconds(entry, now = Date.now()) {
 
 /**
  * Group time entries into display buckets, newest first.
- * Returns [{ key, label, entries: [...] }] with Today/Yesterday/weekday labels.
+ * Returns [{ key, label, totalSeconds, entries: [...] }] with Today/Yesterday/weekday labels.
  */
 export function groupEntriesByDay(entries, now = new Date()) {
   const todayKey = localDateKey(now);
@@ -92,13 +93,13 @@ export function groupEntriesByDay(entries, now = new Date()) {
   const buckets = new Map();
 
   const sorted = [...(entries || [])].sort((a, b) => {
-    const at = Date.parse(a?.start_time || '') || 0;
-    const bt = Date.parse(b?.start_time || '') || 0;
+    const at = Date.parse(a?.start_time_utc ?? a?.start_time ?? '') || 0;
+    const bt = Date.parse(b?.start_time_utc ?? b?.start_time ?? '') || 0;
     return bt - at;
   });
 
   for (const entry of sorted) {
-    const start = new Date(entry?.start_time || '');
+    const start = new Date(entry?.start_time_utc ?? entry?.start_time ?? '');
     if (Number.isNaN(start.getTime())) continue;
     const key = localDateKey(start);
     if (!buckets.has(key)) {
@@ -106,9 +107,11 @@ export function groupEntriesByDay(entries, now = new Date()) {
       if (key === todayKey) label = 'Today';
       else if (key === yesterdayKey) label = 'Yesterday';
       else label = WEEKDAY_LONG[start.getDay()];
-      buckets.set(key, { key, label, entries: [] });
+      buckets.set(key, { key, label, totalSeconds: 0, entries: [] });
     }
-    buckets.get(key).entries.push(entry);
+    const bucket = buckets.get(key);
+    bucket.entries.push(entry);
+    bucket.totalSeconds += entryDurationSeconds(entry, now.getTime());
   }
 
   return Array.from(buckets.values());
@@ -119,7 +122,7 @@ export function dailyTotals(entries, days = 7, now = new Date()) {
   const out = [];
   const byDay = new Map();
   for (const entry of entries || []) {
-    const start = new Date(entry?.start_time || '');
+    const start = new Date(entry?.start_time_utc ?? entry?.start_time ?? '');
     if (Number.isNaN(start.getTime())) continue;
     const key = localDateKey(start);
     const hours = entryDurationSeconds(entry, now.getTime()) / 3600;
@@ -131,6 +134,70 @@ export function dailyTotals(entries, days = 7, now = new Date()) {
     out.push({ date, key, letter: weekdayLetter(date), hours: byDay.get(key) || 0 });
   }
   return out;
+}
+
+/**
+ * Parse human duration input into seconds, or null if invalid.
+ * Accepts: "45m", "1h", "1h 30m", "1h30", "1:30", "1.5", "1.5h", "90" (minutes).
+ */
+export function parseDurationInput(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return null;
+
+  // "1:30" -> 1h 30m
+  const colon = s.match(/^(\d{1,2}):(\d{1,2})$/);
+  if (colon) {
+    const h = Number(colon[1]);
+    const m = Number(colon[2]);
+    if (m >= 60) return null;
+    const total = h * 3600 + m * 60;
+    return total > 0 ? total : null;
+  }
+
+  // "1h 30m", "1h30", "2h", "45m"
+  const hm = s.match(/^(?:(\d+(?:\.\d+)?)\s*h)?\s*(?:(\d+)\s*m?)?$/);
+  if (hm && (hm[1] || hm[2])) {
+    const hasUnit = s.includes('h') || s.includes('m');
+    if (hasUnit) {
+      const hours = hm[1] ? Number(hm[1]) : 0;
+      const mins = hm[2] ? Number(hm[2]) : 0;
+      const total = Math.round(hours * 3600 + mins * 60);
+      return total > 0 ? total : null;
+    }
+  }
+
+  // Decimal number -> hours (e.g. "1.5" -> 1h 30m)
+  if (/^\d+\.\d+$/.test(s)) {
+    const total = Math.round(Number(s) * 3600);
+    return total > 0 ? total : null;
+  }
+
+  // Plain integer -> minutes (e.g. "45" -> 45m, "90" -> 1h 30m)
+  if (/^\d+$/.test(s)) {
+    const total = Number(s) * 60;
+    return total > 0 ? total : null;
+  }
+
+  return null;
+}
+
+/** Format seconds into human short label like "1h 30m" or "45m". */
+export function formatDurationShort(totalSeconds) {
+  const s = Math.max(0, Math.round(totalSeconds || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0 && m > 0) return `${h}h ${m}m`;
+  if (h > 0) return `${h}h`;
+  return `${Math.max(1, m)}m`;
+}
+
+/** Format a Date as local ISO string without timezone suffix (YYYY-MM-DDTHH:MM:SS). */
+export function toLocalIso(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  return (
+    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` +
+    `T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+  );
 }
 
 /** Unique, non-trivial note strings from entries, preserving recency order. */
