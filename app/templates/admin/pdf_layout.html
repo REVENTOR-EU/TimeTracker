@@ -3180,13 +3180,17 @@ async function initializePDFEditor() {
 
             if (type === 'logo' && LOGO_URL) {
                 Konva.Image.fromURL(LOGO_URL, function(image) {
+                    const rawImg = image.image();
+                    const nw = (rawImg && (rawImg.naturalWidth || rawImg.width)) || 100;
+                    const nh = (rawImg && (rawImg.naturalHeight || rawImg.height)) || 50;
+                    const scale = Math.min(100 / nw, 50 / nh);
                     image.setAttrs({
                         x: x,
                         y: y,
-                        width: 100,
-                        height: 50,
-                    draggable: true,
-                    name: 'logo'
+                        width: Math.round(nw * scale),
+                        height: Math.round(nh * scale),
+                        draggable: true,
+                        name: 'logo'
                     });
                     layer.add(image);
                     elements.push({ type: 'logo', node: image });
@@ -5755,7 +5759,8 @@ async function initializePDFEditor() {
                     const textEl = {
                         type: reportType,
                         x: pxToPt(x),
-                        y: pxToPt(y),
+                        // Konva y is top of text box; ReportLab drawString y is first-line baseline (~0.8 * fontSize below top)
+                        y: reportType === 'text' ? pxToPt(y + fontSize * 0.8) : pxToPt(y),
                         text: text,
                         width: pxToPt(attrs.width || 400),
                         height: pxToPt(attrs.height || (reportType === 'qr_code' ? 100 : 50)),
@@ -7500,6 +7505,16 @@ table tr:last-child td {
                                 if (savedAttrs.scaleX !== 1 || savedAttrs.scaleY !== 1) {
                                     finalWidth = savedAttrs.width * savedAttrs.scaleX;
                                     finalHeight = savedAttrs.height * savedAttrs.scaleY;
+                                }
+
+                                // Preserve natural aspect ratio inside the saved box (matches ReportLab preserveAspectRatio=True)
+                                const rawImg = newImage.image();
+                                const nw = rawImg && (rawImg.naturalWidth || rawImg.width);
+                                const nh = rawImg && (rawImg.naturalHeight || rawImg.height);
+                                if (nw && nh && finalWidth && finalHeight) {
+                                    const fitScale = Math.min(finalWidth / nw, finalHeight / nh);
+                                    finalWidth = Math.round(nw * fitScale);
+                                    finalHeight = Math.round(nh * fitScale);
                                 }
 
                                 // Restore all attributes, but reset scale to 1 and use calculated dimensions

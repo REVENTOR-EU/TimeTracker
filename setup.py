@@ -7,7 +7,7 @@ from setuptools import find_packages, setup
 
 setup(
     name="timetracker",
-    version="5.26.0-dev",
+    version="5.26.2-dev",
     packages=find_packages(),
     include_package_data=True,
     package_data={
